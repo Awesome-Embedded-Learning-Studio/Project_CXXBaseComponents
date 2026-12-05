@@ -1,24 +1,76 @@
-# clang-tidy 基础配置(engineering-cpp hub)
-# 检查:bugprone / modernize / performance / readability 四大类
-# 排除教学仓里噪音较大的检查(magic-numbers / identifier-length 等)
-# WarningsAsErrors 留空:CI 里 clang-tidy 仅报告,不阻塞(初次跑会有历史 warning)
+# aex C/C++ 静态检查基线 | clang-tidy >= 19
+# 本仓基线，改这里就是改本仓的检查规则。
+# 子目录差异化:子目录 .clang-tidy + InheritParentConfig: true。
+---
+# Capability probes are preprocessor macros, #if defined(...) is intentional,
+# and the repo uses #pragma once by design. Keep these checks off.
 
 Checks: >
   -*,
   bugprone-*,
-  modernize-*,
-  performance-*,
-  readability-*,
   -bugprone-easily-swappable-parameters,
-  -bugprone-narrowing-conversions,
+  clang-analyzer-*,
+  concurrency-*,
+  misc-*,
+  -misc-non-private-member-variables-in-classes,
+  -misc-include-cleaner,
+  modernize-*,
+  -modernize-avoid-c-arrays,
   -modernize-use-trailing-return-type,
-  -modernize-use-nodiscard,
-  -performance-unnecessary-value-param,
+  -modernize-macro-to-enum,
+  performance-*,
+  portability-*,
+  -portability-avoid-pragma-once,
+  readability-*,
   -readability-identifier-length,
   -readability-magic-numbers,
   -readability-function-cognitive-complexity,
-  -readability-named-parameter
-
-WarningsAsErrors: ''
-
-HeaderFilterRegex: 'src/.*\.h$'
+  -readability-use-concise-preprocessor-directives,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-init-variables
+WarningsAsErrors: ''            # 门禁走 CI diff-only,本地不炸编辑
+FormatStyle: file
+HeaderFilterRegex: 'include/aex/.*\.(h|hpp)$'
+CheckOptions:
+  - key: readability-function-cognitive-complexity.Threshold
+    value: 25
+  - key: readability-identifier-naming.ClassCase
+    value: CamelCase
+  - key: readability-identifier-naming.StructCase
+    value: CamelCase
+  - key: readability-identifier-naming.UnionCase
+    value: CamelCase
+  - key: readability-identifier-naming.EnumCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypeAliasCase
+    value: CamelCase
+  - key: readability-identifier-naming.TypedefCase
+    value: CamelCase
+  - key: readability-identifier-naming.ConceptCase
+    value: CamelCase
+  - key: readability-identifier-naming.TemplateParameterCase
+    value: CamelCase
+  - key: readability-identifier-naming.FunctionCase
+    value: CamelCase
+  - key: readability-identifier-naming.MethodCase
+    value: lower_case
+  - key: readability-identifier-naming.VariableCase
+    value: lower_case
+  - key: readability-identifier-naming.ParameterCase
+    value: lower_case
+  - key: readability-identifier-naming.PrivateMemberSuffix
+    value: '_'
+  - key: readability-identifier-naming.ProtectedMemberSuffix
+    value: '_'
+  - key: readability-identifier-naming.ConstantPrefix
+    value: 'k'
+  - key: readability-identifier-naming.ClassConstantPrefix
+    value: 'k'
+  - key: readability-identifier-naming.ScopedEnumConstantPrefix
+    value: 'k'
+  - key: readability-identifier-naming.GlobalVariablePrefix
+    value: 'g_'
+  - key: readability-identifier-naming.MacroDefinitionCase
+    value: UPPER_CASE
+  - key: readability-identifier-naming.NamespaceCase
+    value: lower_case

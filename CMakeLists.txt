@@ -1,90 +1,165 @@
-# =============================================================================
-# engineering-cpp —— 现代 C++ 工程实践 hub 仓的根构建脚本
-# =============================================================================
-# 设计要点(见 refactor 计划阶段 1 A2):
-#   - 统一 C++23(DirScanner 从 C++17 升上来)
-#   - argparser 是共享库(消双源后的唯一源头,替代 src/DirScanner/third_party 副本)
-#   - 不 add_subdirectory 子项目:它们的 CMakeLists 自带 project(),会触发多 project 警告
-#     根直接定义所有 target,子项目 CMakeLists 已移除
-#   - 纯 CMake,无 vcpkg:本仓零外部依赖,clone 即 build
-#   - Catch2 是全仓唯一 test framework,FetchContent 一次
-# =============================================================================
-cmake_minimum_required(VERSION 3.25)
-project(engineering-cpp VERSION 0.1.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.28)
+
+project(aex
+    VERSION 0.2.0
+    DESCRIPTION "AELS Abseil-style C++ base library"
+    LANGUAGES CXX)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(HUB_SANITIZE)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
-  add_link_options(-fsanitize=address,undefined)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(AEX_MASTER_PROJECT ON)
+else()
+    set(AEX_MASTER_PROJECT OFF)
 endif()
 
-include(CTest)  # 自动 enable_testing() + BUILD_TESTING 默认 ON
+option(AEX_BUILD_TESTS "Build aex tests" ${AEX_MASTER_PROJECT})
+option(AEX_BUILD_EXAMPLES "Build aex examples" OFF)
+option(AEX_BUILD_HOST "Build host bindings" ON)
+option(AEX_INSTALL "Generate install and package files" ${AEX_MASTER_PROJECT})
 
-option(HUB_BUILD_ARGPARSER  "Build ArgParser demo"      ON)
-option(HUB_BUILD_FILECOPIER "Build FileCopier demo"     ON)
-option(HUB_BUILD_DIRSCANNER "Build DirScanner demo"     ON)
-option(HUB_BUILD_TESTS      "Build unit tests (Catch2)" ON)
-option(HUB_SANITIZE         "Enable AddressSanitizer + UBSan" OFF)
+# Repo-local warning baseline. Consumers keep their own flags.
+function(aex_set_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /WX)
+    else()
+        target_compile_options(${target} PRIVATE
+            -Wall -Wextra -Wpedantic -Werror -Wundef)
+    endif()
+endfunction()
 
-# ── 共享库:argparser(消双源后的唯一源头)─────────────────────────
-add_library(argparser STATIC src/ArgParser/ArgParser.cpp)
-target_include_directories(argparser PUBLIC src/ArgParser)
+# ---- core: platform-independent headers ------------------------------------
+add_library(aex_core INTERFACE)
+add_library(aex::core ALIAS aex_core)
+set_target_properties(aex_core PROPERTIES EXPORT_NAME core)
+target_compile_features(aex_core INTERFACE cxx_std_23)
+target_include_directories(aex_core INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
-# ── Catch2(全仓唯一 test framework,FetchContent 一次)────────────
-if(BUILD_TESTING AND HUB_BUILD_TESTS)
-  include(FetchContent)
-  FetchContent_Declare(
-    Catch2
-    GIT_REPOSITORY https://github.com/catchorg/Catch2.git
-    GIT_TAG        v3.5.2)
-  FetchContent_MakeAvailable(Catch2)
+# ---- patterns: frozen v0.1.0 headers (expected, scope_guard, span, ...) -----
+# The v0.1.0 headers live under include/v0.1.0/ so that their own
+# `#include <aex/...>` paths and those of existing consumers keep working.
+# They do not depend on aex::core; the two sets are API-incompatible and
+# coexist only until v0.1.0 consumers have migrated.
+add_library(aex_patterns INTERFACE)
+add_library(aex::patterns ALIAS aex_patterns)
+set_target_properties(aex_patterns PROPERTIES EXPORT_NAME patterns)
+target_compile_features(aex_patterns INTERFACE cxx_std_23)
+target_include_directories(aex_patterns INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/v0.1.0>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/aex/v0.1.0>)
+
+# ---- aex::aex: compatibility umbrella --------------------------------------
+add_library(aex_compat INTERFACE)
+add_library(aex::aex ALIAS aex_compat)
+set_target_properties(aex_compat PROPERTIES EXPORT_NAME aex)
+target_link_libraries(aex_compat INTERFACE aex::core aex::patterns)
+
+# ---- host: declarations implemented by the consuming platform ---------------
+if(AEX_BUILD_HOST)
+    # This target supplies usage requirements, not default binding definitions.
+    add_library(aex_host INTERFACE)
+    target_link_libraries(aex_host INTERFACE aex::core)
+
+    add_library(aex::host ALIAS aex_host)
+    set_target_properties(aex_host PROPERTIES EXPORT_NAME host)
 endif()
 
-# ── ArgParser demo ──────────────────────────────────────────────
-if(HUB_BUILD_ARGPARSER)
-  add_executable(argparser_demo src/ArgParser/demo.cpp)
-  target_link_libraries(argparser_demo PRIVATE argparser)
+# ---- tests / examples -------------------------------------------------------
+if(AEX_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(test)
 endif()
 
-# ── FileCopier demo ─────────────────────────────────────────────
-add_library(filecopier_lib STATIC src/FileCopier/FileCopier.cpp)
-target_include_directories(filecopier_lib PUBLIC src/FileCopier)
-
-if(HUB_BUILD_FILECOPIER)
-  add_executable(fcopy src/FileCopier/demo.cpp)
-  target_link_libraries(fcopy PRIVATE filecopier_lib)
+if(AEX_BUILD_EXAMPLES)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/example/CMakeLists.txt")
+        add_subdirectory(example)
+    else()
+        message(STATUS "aex: AEX_BUILD_EXAMPLES is ON but example/ is empty")
+    endif()
 endif()
 
-# ── DirScanner(lib + demo + test)────────────────────────────────
-# dir_scan.cpp 不依赖 ArgParser;只有 main.cpp 用 ArgParser。
-if(HUB_BUILD_DIRSCANNER)
-  add_library(dirscanner_lib STATIC src/DirScanner/src/dir_scan.cpp)
-  target_include_directories(dirscanner_lib PUBLIC src/DirScanner/src)
+# ---- install ----------------------------------------------------------------
+if(AEX_INSTALL)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/aex"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+        COMPONENT core
+        PATTERN "hosts" EXCLUDE
+        PATTERN "host" EXCLUDE
+        PATTERN "runtimes/check.hpp" EXCLUDE)
 
-  add_executable(dirscanner src/DirScanner/src/main.cpp)
-  target_link_libraries(dirscanner PRIVATE dirscanner_lib argparser)
+    if(AEX_BUILD_HOST)
+        foreach(host_dir hosts host)
+            if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/aex/${host_dir}")
+                install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/aex/${host_dir}"
+                    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/aex"
+                    COMPONENT host)
+            endif()
+        endforeach()
 
-  if(BUILD_TESTING AND HUB_BUILD_TESTS)
-    add_executable(dirscanner_test src/DirScanner/test/test.cpp)
-    target_link_libraries(dirscanner_test PRIVATE dirscanner_lib Catch2::Catch2WithMain)
-    add_test(NAME dirscanner_test COMMAND dirscanner_test)
-  endif()
-endif()
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/include/aex/runtimes/check.hpp")
+            install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/include/aex/runtimes/check.hpp"
+                DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/aex/runtimes"
+                COMPONENT host)
+        endif()
+    endif()
 
-# ── ArgParser tests ─────────────────────────────────────────────
-if(BUILD_TESTING AND HUB_BUILD_TESTS)
-  add_executable(argparser_test src/ArgParser/test/argparser_test.cpp)
-  target_link_libraries(argparser_test PRIVATE argparser Catch2::Catch2WithMain)
-  add_test(NAME argparser_test COMMAND argparser_test)
-endif()
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/v0.1.0/aex"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/aex/v0.1.0"
+        COMPONENT core)
 
-# ── FileCopier tests ────────────────────────────────────────────
-if(BUILD_TESTING AND HUB_BUILD_TESTS)
-  add_executable(filecopier_test src/FileCopier/test/filecopier_test.cpp)
-  target_link_libraries(filecopier_test PRIVATE filecopier_lib Catch2::Catch2WithMain)
-  add_test(NAME filecopier_test COMMAND filecopier_test)
+    install(TARGETS aex_core aex_patterns aex_compat
+        EXPORT aexCoreTargets
+        COMPONENT core
+        INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+    install(EXPORT aexCoreTargets
+        FILE aexCoreTargets.cmake
+        NAMESPACE aex::
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/aex"
+        COMPONENT core)
+
+    if(TARGET aex_host)
+        install(TARGETS aex_host
+            EXPORT aexHostTargets
+            COMPONENT host
+            INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+        install(EXPORT aexHostTargets
+            FILE aexHostTargets.cmake
+            NAMESPACE aex::
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/aex"
+            COMPONENT host)
+    endif()
+
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/aexConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/aexConfig.cmake"
+        INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/aex")
+
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/aexConfigVersion.cmake"
+        VERSION "${PROJECT_VERSION}"
+        COMPATIBILITY SameMajorVersion)
+
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/aexConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/aexConfigVersion.cmake"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/aex"
+        COMPONENT core)
+
+    if(AEX_BUILD_HOST)
+        install(FILES
+            "${CMAKE_CURRENT_BINARY_DIR}/aexConfig.cmake"
+            "${CMAKE_CURRENT_BINARY_DIR}/aexConfigVersion.cmake"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/aex"
+            COMPONENT host)
+    endif()
 endif()

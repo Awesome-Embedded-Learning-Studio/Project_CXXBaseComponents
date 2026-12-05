@@ -1,9 +1,17 @@
-.claude/
+# build directories
+build/
+out/
 .cache/
-/reference/
-/build/
-/project/external/
+.ccache/
 
-# 临时交接文档（重构期间，非仓库正式内容，见 REFACTOR-HANDOFF.md 自述）
-/REFACTOR-HANDOFF.md
-/refactor-handoff/
+# editor / IDE
+.vscode/
+
+# python
+__pycache__/
+.venv/
+
+# legacy 素材里的本地产物（不参与构建）
+/legacy/tutorial/DirScanner/build/
+/legacy/scripts/bilibili_data.json
+/legacy/miniwget/

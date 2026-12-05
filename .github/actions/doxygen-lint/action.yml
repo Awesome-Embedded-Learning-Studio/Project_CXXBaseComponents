@@ -1,0 +1,40 @@
+name: 'aels doxygen-lint (local copy)'
+description: >
+  AELS 统一 Doxygen 门禁的本地拷贝(源: aels-standard v1, 2026-11-29)。
+  lint.py 与本 action 同目录, 不再引用私有母仓。用统一版 lint.py 查头文件横幅/
+  标签/行宽/人称时态。阻断级(仅头文件)。mode=diff 时只查触碰文件。
+author: 'Awesome-Embedded-Learning-Studio'
+
+inputs:
+  mode:
+    description: "'all'(默认,全量头文件)或 'diff'(只查触碰文件)"
+    required: false
+    default: 'all'
+  base:
+    description: 'diff 模式的对比基线(默认 origin/main)'
+    required: false
+    default: 'origin/main'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Run unified doxygen linter'
+      shell: bash
+      run: |
+        set -euo pipefail
+        LINT="$GITHUB_ACTION_PATH/lint.py"
+        python3 -c "import ast,sys; ast.parse(open('$LINT').read())"
+        if [ "${{ inputs.mode }}" = 'diff' ]; then
+          # inputs.base 是本地引用(如 origin/main), fetch 要远端分支名, 剥前缀。
+          base="${{ inputs.base }}"
+          git fetch --no-tags --prune --depth=1 origin "${base#origin/}"
+          mapfile -t changed < <(git diff --name-only --diff-filter=ACMRT \
+            "${{ inputs.base }}..." -- '*.h' '*.hpp' || true)
+          if [ ${#changed[@]} -eq 0 ]; then
+            echo 'no headers touched'
+            exit 0
+          fi
+          python3 "$LINT" --files "${changed[@]}"
+        else
+          python3 "$LINT" "$PWD"
+        fi

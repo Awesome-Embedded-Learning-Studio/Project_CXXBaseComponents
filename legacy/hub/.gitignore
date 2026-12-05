@@ -1,0 +1,16 @@
+# build directories
+build/
+out/
+.cache/
+.ccache/
+
+# test / lint outputs
+FAILED_DOXYGEN.md
+
+# editor / IDE
+.vscode/
+
+# python
+__pycache__/
+*.pyc
+.venv/

@@ -1,6 +1,6 @@
-[submodule "project/IniParser"]
-	path = project/IniParser
+[submodule "legacy/tutorial/IniParser"]
+	path = legacy/tutorial/IniParser
 	url = https://github.com/Awesome-Embedded-Learning-Studio/Tutorial_cpp_SimpleIniParser
-[submodule "project/memory_pool"]
-	path = project/memory_pool
+[submodule "legacy/tutorial/memory_pool"]
+	path = legacy/tutorial/memory_pool
 	url = https://github.com/Awesome-Embedded-Learning-Studio/anatomy_memory

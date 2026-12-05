@@ -1,0 +1,41 @@
+# 门禁 action 是 aels-standard v1 的本地拷贝(见 .github/actions/), 不引用私有母仓。
+# 母仓 action 更新后需手动同步这三份拷贝。
+name: aels-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  format:
+    name: clang-format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/format-check
+        with:
+          # include/v0.1.0/ 是冻结的旧版头, 字节与下游 vendor 副本一致, 不格式化。
+          # legacy/ 是归档素材, 不参与构建, 也不进格式检查。
+          exclude: 'include/v0.1.0/** legacy/**'
+
+  doxygen:
+    name: doxygen-lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/doxygen-lint
+
+  tidy:
+    name: clang-tidy (diff-only)
+    # 依赖顶层 CMakeLists.txt 导出 compile_commands.json。
+    # 全量拉取: diff 基线的 merge-base 计算需要历史, 浅克隆会翻车。
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/tidy-diff
+        with:
+          configure-command: cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          build-command: cmake --build build -j

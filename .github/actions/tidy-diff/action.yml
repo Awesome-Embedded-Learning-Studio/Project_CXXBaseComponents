@@ -1,0 +1,85 @@
+name: 'aels tidy-diff'
+description: >
+  AELS 统一 clang-tidy 门禁(diff-only):configure/build 导出 compile_commands.json,
+  clang-tidy-diff 只对相对 base 触碰的行报问题。存量不清零,起步建议性,
+  目录连续全绿后按母仓 ratchet 表升阻断。
+author: 'Awesome-Embedded-Learning-Studio'
+
+inputs:
+  clang-tidy-version:
+    description: '钉死的 clang-tidy 大版本(地板 19)'
+    required: false
+    default: '19'
+  configure-command:
+    description: '生成 build 目录与 compile_commands.json 的配置命令(如 cmake -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)'
+    required: true
+  build-command:
+    description: '构建命令(生成头文件依赖所需产物,可为空字符串跳过)'
+    required: false
+    default: ''
+  build-dir:
+    description: 'compile_commands.json 所在目录'
+    required: false
+    default: 'build'
+  base:
+    description: '对比基线(默认 origin/main)'
+    required: false
+    default: 'origin/main'
+  warnings-as-errors:
+    description: '是否阻断(空字符串 = 只报告不阻断;填 check 名列表则阻断)'
+    required: false
+    default: ''
+  exclude-dirs:
+    description: 'diff 排除目录(空格分隔,如 third_party 生成代码)'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Install pinned clang-tidy'
+      shell: bash
+      run: |
+        set -euo pipefail
+        wget -q https://apt.llvm.org/llvm.sh
+        sudo bash llvm.sh ${{ inputs.clang-tidy-version }}
+        sudo apt-get install -y "clang-tidy-${{ inputs.clang-tidy-version }}"
+        clang-tidy-${{ inputs.clang-tidy-version }} --version
+        ln -sf "$(command -v clang-tidy-${{ inputs.clang-tidy-version }})" /usr/local/bin/clang-tidy
+        TIDY_DIFF=$(find /usr -name 'clang-tidy-diff.py' 2>/dev/null | head -1)
+        test -n "$TIDY_DIFF"
+        echo "TIDY_DIFF=$TIDY_DIFF" >> "$GITHUB_ENV"
+
+    - name: 'Configure and build (export compile_commands.json)'
+      shell: bash
+      run: |
+        set -euo pipefail
+        ${{ inputs.configure-command }}
+        if [ -n "${{ inputs.build-command }}" ]; then
+          ${{ inputs.build-command }}
+        fi
+        test -f "${{ inputs.build-dir }}/compile_commands.json"
+
+    - name: 'clang-tidy-diff on touched lines only'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # inputs.base 是本地引用(如 origin/main): fetch 要远端分支名(剥前缀), diff 用原值。
+        # fetch 失败不吞, 否则下一步 diff 拿不到基线只报得出玄学错误。
+        base="${{ inputs.base }}"
+        git fetch --no-tags --prune --depth=1 origin "${base#origin/}"
+        # 排除目录拼进选择正则(负向前瞻),clang-tidy-diff 没有独立 exclude 参数
+        neg=''
+        for d in ${{ inputs.exclude-dirs }}; do
+          neg="$neg(?!.*$d/)"
+        done
+        regex="^$neg.*\.(c|cc|cpp|cxx|h|hh|hpp)$"
+        wae=''
+        if [ -n "${{ inputs.warnings-as-errors }}" ]; then
+          wae="-warnings-as-errors=${{ inputs.warnings-as-errors }}"
+        fi
+        # 标准 diff 头(a/ b/)配 -p1, clang-tidy-diff.py 靠它剥前缀;
+        # --no-prefix 会让 -p1 多剥一层真实目录(如 test/), 文件全找不到。
+        git diff -U0 "${base}..." \
+          | python3 "$TIDY_DIFF" -p1 -quiet \
+              -path "${{ inputs.build-dir }}" -regex "$regex" $wae
